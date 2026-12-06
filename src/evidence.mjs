@@ -1,5 +1,6 @@
 import { initial, phases } from './rack.mjs';
 import { stability } from './phase.mjs';
+import { gaugeInspection } from './window.mjs';
 
 export function download(name,uri){
   const anchor=document.createElement('a');anchor.href=uri;anchor.download=name;anchor.click();
@@ -10,7 +11,44 @@ export function saveText(name,text,type){
 }
 export function receipt(state){
   return { source:state.id, initial, state:state.position, current:state.matrix, steps:state.steps,
-    cycle:state.steps.length<4 ? null : stability(state.steps[3].matrix), order:state.order, sealed:state.sealed, receiver:state.receiver };
+    cycle:state.steps.length<4 ? null : stability(state.steps[3].matrix), order:state.order,
+    armed:state.armed, sealed:state.sealed, receiver:state.receiver, gauge:state.gauge };
+}
+
+// Return ticket for the time-window gauge.  It records the two real local
+// marks as read, every in-band extremum and the worst call, then re-derives
+// the verdict independently from the source box's real HAH prefix, the actual
+// pressed fourth row, and the gauge's locally calibrated allowed range.
+export function returnTicket(state){
+  const gauge=state.gauge;
+  if (!gauge) throw new Error('Mount a time-window gauge before issuing a return ticket.');
+  const sealed=state.sealed;
+  if (!sealed) throw new Error('A return ticket needs the real sealed source box.');
+  const pressedT=sealed.rows[3].period;
+  const recheck=gaugeInspection(sealed.rows,pressedT,gauge.kind);
+  const live={
+    source:sealed.id,
+    prefixWord:sealed.rows.slice(0,3).map(row=>row.mode).join(''),
+    pressedMode:sealed.rows[3].mode,
+    pressedT,
+    gauge:gauge.kind,
+    serial:gauge.serial,
+    marks:gauge.marks,
+    readings:gauge.readings,
+    decision:gauge.decision,
+  };
+  const agree=JSON.stringify({status:live.decision.status,reasons:live.decision.reasons})
+    ===JSON.stringify({status:recheck.status,reasons:recheck.reasons});
+  return {
+    schema:'phase-spindle-window-1',
+    ...live,
+    recheck,
+    // A covered upper mark leaves the live reading Pending by design; the
+    // recheck still reports the verdict the complete marks would imply.
+    recheckAgrees:agree,
+    covered:gauge.marks.hi===null,
+    sealedProof:sealed.proof,
+  };
 }
 export function csv(state){
   const h='source,kind,index,mode,duration,angle,velocity,m00,m01,m10,m11';
@@ -19,6 +57,15 @@ export function csv(state){
     if (!result) rows.push([state.id,'covered',i+1,'','','','','','','','']);
     else for (const [j,row] of result.rows.entries()) rows.push([state.id,`basis${i+1}`,j+1,row.mode,row.period,...row.state,'','','','']);
   }
+  const win=state.steps[3]?.window;
+  if (win) rows.push([state.id,'window','-',win.nominal===undefined?'B':'B',`${win.band[0]}..${win.band[1]}`,
+    `nominal=${win.nominal}`,`total=${win.total}`,`worstT=${win.worstT}`,`worstTrace=${win.worstTrace}`,win.worstMagnitude,win.worstStatus]);
+  for (const reading of (state.gauge?.readings??[])) {
+    if (!reading) rows.push([state.id,'gauge-mark','hi','covered','','','','','','','']);
+    else rows.push([state.id,'gauge-mark',reading.mark,'','',reading.t,'','','','','']);
+  }
+  const insp=state.gauge?.decision?.inspection;
+  if (insp?.worst) rows.push([state.id,'gauge-worst','-','','',insp.worst.worstT,insp.worst.worstTrace,insp.worst.worstMagnitude,'',insp.worst.worstStatus,'']);
   return [h,...rows.map(r=>r.join(','))].join('\n')+'\n';
 }
 

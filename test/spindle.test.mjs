@@ -23,6 +23,17 @@ test('phase: drift has positive velocity after physical H',()=>{const [q,v]=foll
 test('phase: stable first restoring stage turns angular velocity negative',()=>{const [,v]=follow(propagator('D'),initial);assert.ok(v<0);});
 test('phase: elapsed phases must left multiply real chronology',()=>{const result=motion('HDHD');near(result.matrix[0],-1.3299793899156913);near(stability(result.matrix).trace,-1.1495929405515524);});
 test('phase: grouped same phases can grow and every phase map conserves area',()=>{const r=stability(motion('HHDD').matrix);assert.equal(r.status,'Growing');near(r.trace,-3.8320788666949666);near(r.det,1);assert.ok(r.rho>3);});
+test('phase: identical inventory, different chronology - repeated periods grow versus stay bounded',()=>{
+  const hist=word=>word.split('').reduce((acc,m)=>{acc[m]=(acc[m]||0)+1;return acc;},{});
+  assert.deepEqual(hist('HHDD'),hist('HDHD'));
+  const norms=word=>{let s=motion(word);const out=[Math.hypot(...s.position)];for(let k=0;k<3;k++){s=act(s,{type:'loop'});out.push(Math.hypot(...s.position));}return out;};
+  const growing=norms('HHDD'), bounded=norms('HDHD');
+  for(let i=1;i<growing.length;i++)assert.ok(growing[i]>growing[i-1],'HHDD state norm must grow every repeated period');
+  assert.ok(growing[3]>40*growing[0]);
+  assert.ok(Math.max(...bounded)<0.2,'HDHD repeated-period norms stay in a bounded envelope');
+  near(stability(motion('HHDD').steps[3].matrix).det,1);
+  near(stability(motion('HDHD').steps[3].matrix).det,1);
+});
 test('phase: parabolic boundary has separate classification',()=>{assert.equal(stability(identity).status,'Boundary');assert.deepEqual(after(identity,identity),identity);});
 
 test('orders: all 75 time-ordered physical suffixes are attempted',()=>assert.equal(calc(12,1.8).all.length,75));
